@@ -182,6 +182,7 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: LPCWSTR) -> HINSTANCE;
+    fn GetLastError() -> u32;
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -475,7 +476,21 @@ unsafe fn run() {
     }
     let mut data = build_icon_data(hwnd, icon);
     if Shell_NotifyIconW(NIM_ADD, &mut data) == 0 {
-        crate::log::warn("tray: Shell_NotifyIconW failed");
+        let code = GetLastError();
+        // Error 5 from the shell usually means the taskbar runs at a higher
+        // integrity level than we do (e.g. the exe sits in a folder carrying
+        // the Low mandatory label from a sandbox); UIPI blocks the message.
+        let hint = if code == 5 {
+            " (access denied: the process is likely running at a lower integrity level than the taskbar)"
+        } else {
+            ""
+        };
+        crate::log::warn(&format!(
+            "tray: Shell_NotifyIconW failed (icon missing: {}, error {}){}",
+            icon.is_null(),
+            code,
+            hint
+        ));
         return;
     }
     crate::log::info("tray icon added");
