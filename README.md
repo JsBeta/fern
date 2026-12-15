@@ -263,9 +263,9 @@ MIME 覆盖文件每行 `<ext> <type>` 或 `<type> <ext> <ext>...`；工作目�
 | GET | `/_api/disk?path=/dir` | `path` 目录所在**卷**的容量：`{"path","total","used","free","available"}`（`path` 为绝对路径，其余为字节数）。省略 `path` 时按根目录；只统计卷，不递归累加目录内容，服务端按目录缓存 5 秒（上限 32 个目录）；读不到时仍返回 200 但只有 `{"error":"unavailable"}`，前端据此隐藏页脚读数（需 `l`） |
 | POST | `/_api/mkdir` | `{"path","name"}` |
 | POST | `/_api/newfile` | `{"path","name"}` → `{"ok":true,"path":"/dir/name","name"}`；在 `path` 目录下新建**空文件**，拒绝含 `/`、`\`、`..` 或内部后缀（`.fernpart`/`.fernedit`）的名字（`400 bad_name`），已存在则 `409 exists`，从不覆盖（需 `m`） |
-| POST | `/_api/rename` | `{"from","to"}` |
+| POST | `/_api/rename` | `{"from","to"}`；移动挂载点返回 `409 mount_point`，跨文件系统移动返回 `409 cross_device`，被占用返回 `409 busy` |
 | POST | `/_api/copy` | `{"paths":[…],"dest":"/dir"}` → `{"copied":N,"paths":[…]}`；递归复制文件/目录。粘贴回源目录时自动改为 `<名字>_副本`、`<名字>_副本 (2)`；粘贴到其他目录保留原名，仅在该目录已有同名项时才追加后缀。符号链接跳过，禁止复制 `.Trash` 与把目录复制进自身（`400 copy_into_self`）（需 `m`） |
-| POST | `/_api/delete` | `{"paths":[…]}` → 移入该路径**所在分区**的 `.Trash`（见 §5.1）；`Trash.Enabled 0` 时直接删除，响应带 `"permanent":true` |
+| POST | `/_api/delete` | `{"paths":[…]}` → 移入该路径**所在分区**的 `.Trash`（见 §5.1）；`Trash.Enabled 0` 时直接删除，响应带 `"permanent":true`。涉及挂载点返回 `409 mount_point`，跨文件系统且复制也失败时返回 `409 cross_device`，被占用返回 `409 busy` |
 | PUT/POST | `/_api/upload?path=&name=&offset=&total=` | 原始字节流，`offset` 实现断点续传；偏移不符返回 `409 {"error":"offset_mismatch","offset":N,"total":T}`；带 `restart=1` 才显式丢弃已收分片；收到第一个分片前先比对所在卷的可用空间，装不下剩余字节直接返回 `507 {"error":"no_space"}`，不写入任何数据 |
 | GET/HEAD | `/_api/upload?path=&name=` | 探测续传位置，返回 `{"offset":N,"exists":bool}`（`N` 为 `<name>.fernpart` 已有字节数） |
 | DELETE | `/_api/upload?path=&name=` | 丢弃取消的上传残留（删除 `<name>.fernpart`） |

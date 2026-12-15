@@ -24,6 +24,13 @@ pub enum FsError {
     /// or replaced: the kernel refuses to move a mount point, and deleting the
     /// tree would destroy the volume's contents.
     MountPoint,
+    /// The two ends of a move sit on different filesystems, so `rename` cannot
+    /// carry the entry across. The caller may copy instead; the user has to be
+    /// told why the cheap move was refused.
+    CrossDevice,
+    /// The entry is held open or mounted, so the filesystem refuses to move or
+    /// remove it right now. Transient, so it is worth retrying.
+    Busy,
     Io(io::Error),
 }
 
@@ -52,10 +59,53 @@ fn is_no_space(_e: &io::Error) -> bool {
     false
 }
 
+/// `EXDEV` / `ERROR_NOT_SAME_DEVICE`: `rename` cannot cross a mount boundary.
+/// Shared with the recycle bin, which falls back to copy and delete on it.
+#[cfg(windows)]
+pub fn is_cross_device(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(17)
+}
+
+#[cfg(unix)]
+pub fn is_cross_device(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(18)
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn is_cross_device(_e: &io::Error) -> bool {
+    false
+}
+
+/// `EBUSY` and the Windows sharing violations: the entry is in use elsewhere.
+#[cfg(windows)]
+fn is_busy(e: &io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_BUSY
+    matches!(e.raw_os_error(), Some(32) | Some(33) | Some(170))
+}
+
+#[cfg(unix)]
+fn is_busy(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(16)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn is_busy(_e: &io::Error) -> bool {
+    false
+}
+
 impl From<io::Error> for FsError {
     fn from(e: io::Error) -> Self {
         if is_no_space(&e) {
             return FsError::NoSpace;
+        }
+        // Both describe a situation the user can act on, so they keep a code
+        // of their own instead of arriving as an opaque `io_error` whose text
+        // is the raw libc message ("Cross-device link (os error 18)").
+        if is_cross_device(&e) {
+            return FsError::CrossDevice;
+        }
+        if is_busy(&e) {
+            return FsError::Busy;
         }
         match e.kind() {
             io::ErrorKind::NotFound => FsError::NotFound,
@@ -73,6 +123,8 @@ impl FsError {
             FsError::Forbidden => 403,
             FsError::NoSpace => 507,
             FsError::MountPoint => 409,
+            FsError::CrossDevice => 409,
+            FsError::Busy => 409,
             FsError::Io(_) => 500,
         }
     }
@@ -84,6 +136,8 @@ impl FsError {
             FsError::Forbidden => "forbidden",
             FsError::NoSpace => "no_space",
             FsError::MountPoint => "mount_point",
+            FsError::CrossDevice => "cross_device",
+            FsError::Busy => "busy",
             FsError::Io(_) => "io_error",
         }
     }
@@ -97,6 +151,8 @@ impl FsError {
             FsError::MountPoint => {
                 "a mount point is involved; unmount it on the server first".into()
             }
+            FsError::CrossDevice => "source and destination are on different filesystems".into(),
+            FsError::Busy => "the entry is in use by another program".into(),
             FsError::Io(e) => e.to_string(),
         }
     }
@@ -564,6 +620,31 @@ mod tests {
         assert_eq!(err.status(), 409);
         assert_eq!(err.code(), "mount_point");
         assert!(err.message().contains("mount point"));
+    }
+
+    #[test]
+    fn cross_device_and_busy_keep_their_own_codes() {
+        #[cfg(windows)]
+        let codes = (17, 32);
+        #[cfg(unix)]
+        let codes = (18, 16);
+        #[cfg(not(any(windows, unix)))]
+        let codes = (0, 0);
+        if codes.0 == 0 {
+            return;
+        }
+
+        let xdev: FsError = io::Error::from_raw_os_error(codes.0).into();
+        assert!(matches!(xdev, FsError::CrossDevice));
+        assert_eq!(xdev.status(), 409);
+        assert_eq!(xdev.code(), "cross_device");
+        assert!(xdev.message().contains("different filesystems"));
+
+        let busy: FsError = io::Error::from_raw_os_error(codes.1).into();
+        assert!(matches!(busy, FsError::Busy));
+        assert_eq!(busy.status(), 409);
+        assert_eq!(busy.code(), "busy");
+        assert!(busy.message().contains("in use"));
     }
 
     #[test]

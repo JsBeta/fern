@@ -87,14 +87,20 @@ function toast(message) {
   toast.timer = setTimeout(() => { node.hidden = true; }, 2600);
 }
 
-// A mount point is refused server side; the raw message is English and does
-// not tell the user what to do about it.
-const MOUNT_HINT =
-  '该目录是或包含挂载的磁盘（挂载点），不能从网页删除或移动。' +
-  '请先在服务器上执行 umount 卸载，卸载后它才是普通目录。';
+// Server-side file errors carry a machine code plus an English message. Map
+// the ones a user can act on to Chinese so the toast says what to do next
+// instead of showing the raw libc text ("Cross-device link (os error 18)").
+const FS_ERRORS = {
+  mount_point: '该目录是或包含挂载的磁盘（挂载点），不能从网页删除或移动。' +
+    '请先在服务器上执行 umount 卸载，卸载后它才是普通目录。',
+  cross_device: '源文件与目标位置不在同一个文件系统上，无法直接移动。' +
+    '请先复制到目标位置，再删除原文件。',
+  busy: '该文件或目录正在被其他程序占用，请稍后重试。',
+};
 
 function fsErrorText(e) {
-  return e.data && e.data.error === 'mount_point' ? MOUNT_HINT : e.message;
+  const code = e.data && e.data.error;
+  return (code && FS_ERRORS[code]) || e.message;
 }
 
 function fmtSize(bytes) {
@@ -836,7 +842,7 @@ async function newFile() {
   try {
     created = await post('/newfile', { path: state.path, name });
   } catch (e) {
-    toast('新建文件失败：' + (NEWFILE_ERRORS[e.data && e.data.error] || e.message));
+    toast('新建文件失败：' + (NEWFILE_ERRORS[e.data && e.data.error] || fsErrorText(e)));
     return;
   }
   await load();
@@ -997,7 +1003,7 @@ async function paste() {
       state.clip = clip;
       refreshToolbar();
       const code = e.data && e.data.error;
-      toast('复制失败：' + (COPY_ERRORS[code] || e.message));
+      toast('复制失败：' + (COPY_ERRORS[code] || fsErrorText(e)));
       return;
     }
     if (copied) toast('已复制 ' + copied + ' 项');

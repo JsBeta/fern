@@ -357,27 +357,12 @@ fn entry_path(root: &Path, id: &str) -> Option<(PathBuf, String)> {
     Some((dir(root), id.to_string()))
 }
 
-#[cfg(unix)]
-fn is_cross_device(e: &io::Error) -> bool {
-    e.raw_os_error() == Some(18) // EXDEV
-}
-
-#[cfg(windows)]
-fn is_cross_device(e: &io::Error) -> bool {
-    e.raw_os_error() == Some(17) // ERROR_NOT_SAME_DEVICE
-}
-
-#[cfg(not(any(unix, windows)))]
-fn is_cross_device(_e: &io::Error) -> bool {
-    false
-}
-
 /// Moves a file or a tree, falling back to copy and delete when the two ends
 /// turn out to sit on different filesystems.
 fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
-        Err(e) if is_cross_device(&e) => {
+        Err(e) if fsapi::is_cross_device(&e) => {
             copy_any(from, to)?;
             match fsapi::remove_entry(from) {
                 Ok(()) => Ok(()),
